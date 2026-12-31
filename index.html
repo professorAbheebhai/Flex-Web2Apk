@@ -130,14 +130,8 @@ img.proof{max-width:100%;border-radius:12px;border:1.4px solid rgba(0,190,255,.5
 <div class="loginHead"><span class="shield">🛡️</span><h2>Admin <span class="c">Login</span></h2><span class="slashes">////</span></div>
 <div class="field"><span class="ic">📧</span><input id="email" type="email" placeholder="Admin Email" autocomplete="username"></div>
 <div class="field"><span class="ic">🔒</span><input id="password" type="password" placeholder="Password" autocomplete="current-password"></div>
-<button class="loginBtn" onclick="login()">🛡️ Login Karo</button>
+<button id="loginBtn" class="loginBtn" onclick="login()">🛡️ Login Karo</button>
 <button id="claimBtn" class="loginBtn hidden" onclick="claimAdmin()">👑 Main Admin Hoon — Pehli Setup Karo</button>
-<div id="cfgBox" style="margin-top:18px;text-align:left">
-<p style="color:#ffcc80;margin:6px 0">🔥 Pehle Firebase config dalo (ek hi dafa). Firebase console → Project settings → Your apps → Web app config copy karke yahan paste karo:</p>
-<textarea id="cfgText" rows="5" placeholder='apiKey: "AIza...", authDomain: "...", projectId: "...", appId: "..."'
- style="width:100%;padding:12px;border-radius:14px;border:1.4px solid rgba(0,170,255,.5);background:rgba(2,8,38,.9);color:#fff;font-size:13px"></textarea>
-<button class="alt" style="width:100%" onclick="saveConfig()">💾 Firebase Config Save Karo</button>
-</div>
 <p id="msg"></p>
 </div>
 <div class="footerRing"><div class="ring"><span class="fb">👑 <span class="w">Flex</span> <span class="c">Web2</span><span class="m">APK</span></span></div>
@@ -192,27 +186,21 @@ function dt(ms){return ms?new Date(Number(ms)).toLocaleString():'-'}
 function isPrem(u){return Number(u.premiumUntil||0)>Date.now()}
 function setMsg(t){msg.textContent=t}
 
-// ---- Firebase config (browser mein save, public config hai) ----
-function loadConfig(){try{return JSON.parse(localStorage.getItem('flexFbConfig')||'null')}catch(e){return null}}
-function saveConfig(){
-  const t=cfgText.value;
-  const pick=k=>{const i=t.indexOf(k);if(i<0)return'';const rest=t.slice(i+k.length);const m=rest.match(/[:=]\s*["']([^"']+)["']/);return m?m[1]:''};
-  const cfg={apiKey:pick('apiKey'),authDomain:pick('authDomain'),
-    projectId:pick('projectId'),appId:pick('appId')};
-  if(!cfg.apiKey||!cfg.projectId){setMsg('❌ Config mein apiKey aur projectId nahi mila. Poora firebaseConfig paste karo.');return}
-  if(!cfg.authDomain)cfg.authDomain=cfg.projectId+'.firebaseapp.com';
-  localStorage.setItem('flexFbConfig',JSON.stringify(cfg));
-  setMsg('✅ Config save ho gaya. Ab Admin Email + Password se Login karo.');
-  initFirebase();
-}
+// ---- Firebase config (embedded — Professor AbheeBhai ka project,
+// public config hai, secret nahi; hifazat Firestore rules se hai) ----
+const firebaseConfig={
+  apiKey:"AIzaSyAqJKV6VW7KmDoKQXuArqTkzs3HDXmWhUQ",
+  authDomain:"flex-web2apk.firebaseapp.com",
+  projectId:"flex-web2apk",
+  storageBucket:"flex-web2apk.firebasestorage.app",
+  messagingSenderId:"649515908240",
+  appId:"1:649515908240:web:07943fb44901111f59ac15"
+};
 function initFirebase(){
-  const cfg=loadConfig();
-  if(!cfg){cfgBox.classList.remove('hidden');return false}
-  cfgBox.classList.add('hidden');
   try{
-    if(!firebase.apps.length)firebase.initializeApp(cfg);
+    if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
     auth=firebase.auth();db=firebase.firestore();
-  }catch(e){setMsg('❌ Firebase config ghalat hai: '+e.message);cfgBox.classList.remove('hidden');return false}
+  }catch(e){setMsg('❌ Server se rabta nahi ho raha: '+e.message);return false}
   auth.onAuthStateChanged(async user=>{
     me=user;
     if(!user)return;
@@ -239,16 +227,22 @@ function friendly(e){
     return 'Email ya password ghalat hai.';
   if(m.includes('auth/operation-not-allowed'))
     return 'Firebase mein Email/Password login ON nahi hai. Console → Authentication → Sign-in method → Email/Password Enable karo.';
+  if(m.includes('network'))return 'Internet nahi chal raha. Connection check karke dobara try karo.';
   return m;
 }
 async function login(){
-  if(!auth&&!initFirebase()){setMsg('❌ Pehle Firebase config dalo (neeche wala box).');return}
+  if(!auth&&!initFirebase())return;
+  if(!email.value.trim()||!password.value){setMsg('⚠ Admin Email aur Password dono likho.');return}
+  loginBtn.disabled=true;loginBtn.textContent='⏳ Login ho raha hai…';
   try{
-    setMsg('⏳ Login ho raha hai…');
-    await auth.signInWithEmailAndPassword(email.value.trim(),password.value);
     setMsg('');
+    await auth.signInWithEmailAndPassword(email.value.trim(),password.value);
   }catch(e){setMsg('❌ '+friendly(e))}
+  loginBtn.disabled=false;loginBtn.textContent='🛡️ Login Karo';
 }
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!loginCard.classList.contains('hidden'))login();
+});
 async function claimAdmin(){
   try{
     const batch=db.batch();
