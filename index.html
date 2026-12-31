@@ -302,7 +302,7 @@ box-shadow:0 0 22px rgba(0,220,140,.45),0 10px 30px rgba(0,0,0,.55);overflow-wra
 <button type="button" class="alt bigBtn" onclick="closePremium()">Cancel</button>
 </div></div>
 <div id="toast" class="toast hidden" role="status"></div>
-<script src=https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script>
@@ -345,7 +345,20 @@ const firebaseConfig={
   messagingSenderId:"649515908240",
   appId:"1:649515908240:web:07943fb44901111f59ac15"
 };
-function initFirebase(){
+function loadSdk(src){return new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=src;sc.onload=res;sc.onerror=rej;document.head.appendChild(sc)})}
+async function ensureSdk(){
+  if(typeof firebase!=='undefined'&&firebase.auth&&firebase.firestore)return true;
+  const base='https://www.gstatic.com/firebasejs/10.14.1/';
+  try{
+    if(typeof firebase==='undefined')await loadSdk(base+'firebase-app-compat.js');
+    if(!firebase.auth)await loadSdk(base+'firebase-auth-compat.js');
+    if(!firebase.firestore)await loadSdk(base+'firebase-firestore-compat.js');
+    return typeof firebase!=='undefined';
+  }catch(e){return false}
+}
+async function initFirebase(){
+  if(auth&&db)return true;
+  if(!(await ensureSdk())){setMsg('❌ Server load nahi ho saka. Internet check karke page refresh karo, phir Login Karo dabao.');return false}
   try{
     if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
     auth=firebase.auth();db=firebase.firestore();
@@ -380,7 +393,7 @@ function friendly(e){
   return m;
 }
 async function login(){
-  if(!auth&&!initFirebase())return;
+  if(!auth&&!(await initFirebase()))return;
   if(!email.value.trim()||!password.value){setMsg('⚠ Admin Email aur Password dono likho.');return}
   loginBtn.disabled=true;loginBtn.textContent='⏳ Login ho raha hai…';
   try{
