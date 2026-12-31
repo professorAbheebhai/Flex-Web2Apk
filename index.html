@@ -278,6 +278,13 @@ box-shadow:0 0 22px rgba(0,220,140,.45),0 10px 30px rgba(0,0,0,.55);overflow-wra
 <h3 style="margin-top:20px">💳 Payment Methods</h3>
 <p class="itemSub">Jo method OFF karoge wo app mein users ko nahi dikhega. Har method ka number/address, account name aur details yahan se badal sakte ho.</p>
 <div id="payMethodsBox"></div>
+<h3 style="margin-top:20px">🚀 App Update (Users Ko Naya Version)</h3>
+<p class="itemSub">Nayi APK bana kar GitHub Releases / Telegram / Google Drive par upload karo, download link yahan paste karo aur Save dabao. Sab users ko app kholne par update ka dialog ayega. Version Code har nayi version par pehle se zyada rakho (misal: 3.7.0 ka code 16, agli version ka 17).</p>
+<label>Latest Version (misal: 3.7.0)</label><input id="s_latest_version" autocomplete="off" placeholder="3.7.0">
+<label>Version Code (sirf number, har update par +1)</label><input id="s_latest_version_code" type="number" min="0" inputmode="numeric" placeholder="16">
+<label>APK Download Link (https://…)</label><input id="s_update_url" autocomplete="off" placeholder="https://github.com/…/releases/download/…/FLEX-WEB2APK.apk">
+<label>Update Message (user ko dialog mein dikhega)</label><textarea id="s_update_message" maxlength="500" placeholder="Misal: Naya version aa gaya hai! Naye features aur fixes ke liye update karo."></textarea>
+<label style="display:flex;align-items:center;gap:10px;margin-top:12px"><input id="s_force_update" type="checkbox" style="width:auto"> ⚠ Force Update — purani version par app use rok do, update lazmi ho</label>
 <button class="bigBtn" id="saveSettingsBtn" onclick="saveSettings()">💾 Save Karo</button><p id="setMsg"></p></div></div>
 <div class="footerRing"><div class="ring"><span class="fb">👑 <span class="w">Flex</span> <span class="c">Web2</span><span class="m">APK</span></span></div>
 <p>— THINK BEYOND LIMITS —</p></div>
@@ -729,6 +736,11 @@ async function loadSettings(){
         ?{...m,accountNumber:String(s.jazzcashNumber||m.accountNumber),accountName:String(s.jazzcashName||m.accountName)}:m);
     }
     renderPaymentMethods(methods);
+    s_latest_version.value=s.latestVersion||'';
+    s_latest_version_code.value=(s.latestVersionCode===undefined||s.latestVersionCode===null)?'':s.latestVersionCode;
+    s_update_url.value=s.updateUrl||'';
+    s_update_message.value=s.updateMessage||'';
+    s_force_update.checked=!!s.forceUpdate;
   }catch(e){
     renderPaymentMethods(normalizePaymentMethods(null));
     document.getElementById('setMsg').textContent='❌ '+friendly(e);
@@ -741,6 +753,14 @@ async function saveSettings(){
         freeLimit=Number(s_free_build_limit.value);
   if(!monthly||monthly<1||!yearly||yearly<1){msgEl.textContent='⚠ Monthly aur Yearly price sahi likho (Rs 200 / Rs 800 default hai).';return}
   if(isNaN(freeLimit)||freeLimit<0){msgEl.textContent='⚠ Free Builds Limit sahi likho.';return}
+  const latestVersion=s_latest_version.value.trim();
+  const latestVersionCode=Number(s_latest_version_code.value||0);
+  const updateUrl=s_update_url.value.trim();
+  const updateMessage=s_update_message.value.trim();
+  const forceUpdate=document.getElementById('s_force_update').checked;
+  if(isNaN(latestVersionCode)||latestVersionCode<0){msgEl.textContent='⚠ Version Code sahi number likho (misal: 16).';return}
+  if(latestVersionCode>0&&!updateUrl){msgEl.textContent='⚠ Version Code likha hai to APK Download Link bhi lazmi hai, warna users update nahi kar sakenge.';return}
+  if(updateUrl&&!/^https?:\/\//i.test(updateUrl)){msgEl.textContent='⚠ APK Download Link https:// se shuru hona chahiye.';return}
   const methods=collectPaymentMethods();
   const missing=methods.filter(m=>m.enabled&&!m.accountNumber);
   if(missing.length){msgEl.textContent='⚠ ON method ka number/address lazmi hai: '+missing.map(m=>m.label).join(', ');return}
@@ -752,9 +772,12 @@ async function saveSettings(){
     await db.collection('settings').doc('public').set({
       monthlyPrice:monthly,yearlyPrice:yearly,freeLimit:freeLimit,
       paymentMethods:methods,paymentMethodsMap:map,
+      latestVersion:latestVersion,latestVersionCode:latestVersionCode,
+      updateUrl:updateUrl,updateMessage:updateMessage,forceUpdate:forceUpdate,
       jazzcashNumber:jazz?jazz.accountNumber:'',jazzcashName:jazz?jazz.accountName:''
     },{merge:true});
     msgEl.textContent='✅ Save ho gaya. App mein foran naye prices aur ON payment methods dikhenge.'
+      +(latestVersionCode>0?' 🚀 Update bhi set hai: Version '+(latestVersion||latestVersionCode)+' — purani version walay users ko app kholne par update dialog ayega.':'')
       +(methods.some(m=>m.enabled)?'':' ⚠ Sab methods OFF hain — app mein koi payment method nahi dikhega.');
     toast('✅ Settings save ho gayi.');
   }catch(e){msgEl.textContent='❌ '+friendly(e)}
