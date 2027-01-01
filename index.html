@@ -279,10 +279,24 @@ box-shadow:0 0 22px rgba(0,220,140,.45),0 10px 30px rgba(0,0,0,.55);overflow-wra
 <p class="itemSub">Jo method OFF karoge wo app mein users ko nahi dikhega. Har method ka number/address, account name aur details yahan se badal sakte ho.</p>
 <div id="payMethodsBox"></div>
 <h3 style="margin-top:20px">🚀 App Update (Users Ko Naya Version)</h3>
-<p class="itemSub">Nayi APK bana kar GitHub Releases / Telegram / Google Drive par upload karo, download link yahan paste karo aur Save dabao. Sab users ko app kholne par update ka dialog ayega. Version Code har nayi version par pehle se zyada rakho (misal: 3.7.0 ka code 16, agli version ka 17).</p>
-<label>Latest Version (misal: 3.7.0)</label><input id="s_latest_version" autocomplete="off" placeholder="3.7.0">
-<label>Version Code (sirf number, har update par +1)</label><input id="s_latest_version_code" type="number" min="0" inputmode="numeric" placeholder="16">
-<label>APK Download Link (https://…)</label><input id="s_update_url" autocomplete="off" placeholder="https://github.com/…/releases/download/…/FLEX-WEB2APK.apk">
+<p class="itemSub"><b>Asaan tareeqa (link paste karne ki zaroorat nahi):</b> neeche Latest Version aur Version Code likho, phir 📤 APK Upload Karo se nayi APK file choose karo — panel khud GitHub par upload karke link bhar dega aur Save bhi kar dega. Sab users ko app kholne par update ka dialog ayega, woh sirf "Update Karo" dabayenge. Version Code har nayi version par pehle se zyada rakho (misal: 3.8.0 ka code 17, agli version ka 18).</p>
+<label>Latest Version (misal: 3.8.0)</label><input id="s_latest_version" autocomplete="off" placeholder="3.8.0">
+<label>Version Code (sirf number, har update par +1)</label><input id="s_latest_version_code" type="number" min="0" inputmode="numeric" placeholder="17">
+<div class="noteBox" style="margin-top:14px">
+<b>📤 APK Upload Karo (Link Khud Ban Jayega)</b>
+<p style="margin:8px 0">Pehli dafa apna GitHub token yahan lagao (guide mein simple steps hain). 🔒 Token sirf tumharay is browser mein rehta hai — panel ke code mein nahi, server par nahi, users ko kabhi nahi dikhta. Token sirf Flex-Web2Apk repo ke liye banao.</p>
+<label>GitHub Token (ek dafa lagao)</label>
+<input id="gh_token" type="password" autocomplete="off" placeholder="github_pat_…">
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+<button type="button" class="alt" onclick="saveGhToken()">🔑 Token Save Karo</button>
+<button type="button" class="alt" onclick="removeGhToken()">🗑 Token Hatao</button>
+</div>
+<label style="margin-top:14px">Nayi APK File Choose Karo</label>
+<input id="gh_apk_file" type="file" accept=".apk,application/vnd.android.package-archive">
+<button type="button" class="bigBtn" id="ghUploadBtn" onclick="uploadApkToGithub()">📤 APK Upload Karo — Update Bhej Do</button>
+<p id="ghUploadMsg"></p>
+</div>
+<label>APK Download Link (upload ke baad khud bhar jayega — chaho to haath se bhi paste kar sakte ho)</label><input id="s_update_url" autocomplete="off" placeholder="https://github.com/…/releases/download/…/FLEX-WEB2APK.apk">
 <label>Update Message (user ko dialog mein dikhega)</label><textarea id="s_update_message" maxlength="500" placeholder="Misal: Naya version aa gaya hai! Naye features aur fixes ke liye update karo."></textarea>
 <label style="display:flex;align-items:center;gap:10px;margin-top:12px"><input id="s_force_update" type="checkbox" style="width:auto"> ⚠ Force Update — purani version par app use rok do, update lazmi ho</label>
 <button class="bigBtn" id="saveSettingsBtn" onclick="saveSettings()">💾 Save Karo</button><p id="setMsg"></p></div></div>
@@ -746,6 +760,111 @@ async function loadSettings(){
     document.getElementById('setMsg').textContent='❌ '+friendly(e);
   }
 }
+
+// ---- 📤 APK Upload (GitHub Releases) — link copy-paste khatam ----
+// Token sirf is browser ke localStorage mein rehta hai. Kabhi code,
+// Firestore ya users tak nahi jata.
+const GH_REPO='AbheeBhaiMod/Flex-Web2Apk';
+function ghToken(){try{return localStorage.getItem('flex_gh_token')||''}catch(e){return ''}}
+function saveGhToken(){
+  const v=document.getElementById('gh_token').value.trim();
+  const m=document.getElementById('ghUploadMsg');
+  if(!v){m.textContent='⚠ Pehle token paste karo, phir Save dabao.';return}
+  try{localStorage.setItem('flex_gh_token',v)}catch(e){}
+  document.getElementById('gh_token').value='';
+  m.textContent='✅ Token is browser mein save ho gaya. Ab APK choose karke Upload dabao.';
+}
+function removeGhToken(){
+  try{localStorage.removeItem('flex_gh_token')}catch(e){}
+  document.getElementById('gh_token').value='';
+  document.getElementById('ghUploadMsg').textContent='🗑 Token is browser se hata diya gaya.';
+}
+function ghHeaders(token){
+  return {'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json',
+    'X-GitHub-Api-Version':'2022-11-28'};
+}
+function ghError(status){
+  if(status===401)return 'Token ghalat hai ya khatam ho gaya hai. Naya token bana kar lagao.';
+  if(status===403)return 'Token ko ijazat nahi mili. Token banate waqt sirf Flex-Web2Apk repo select karo aur Contents: Read and write do.';
+  if(status===404)return 'Repo nahi mila ya token ko is repo ki ijazat nahi. Token mein Flex-Web2Apk repo select karna lazmi hai.';
+  if(status===422)return 'GitHub ne request qabool nahi ki. Version sahi likha hai? Misal: 3.8.0';
+  return 'GitHub error ('+status+'). Internet check karke dobara try karo.';
+}
+async function ghApi(token,method,path,body){
+  const r=await fetch('https://api.github.com'+path,{method:method,
+    headers:{...ghHeaders(token),'Content-Type':'application/json'},
+    body:body?JSON.stringify(body):undefined});
+  let data=null;try{data=await r.json()}catch(e){}
+  return {status:r.status,data:data};
+}
+function ghUploadAsset(token,uploadUrl,file,onProgress){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST',uploadUrl+'?name='+encodeURIComponent('FLEX-WEB2APK.apk'));
+    const h=ghHeaders(token);
+    Object.keys(h).forEach(k=>xhr.setRequestHeader(k,h[k]));
+    xhr.setRequestHeader('Content-Type','application/vnd.android.package-archive');
+    xhr.upload.onprogress=e=>{
+      if(e.lengthComputable)onProgress(Math.round(e.loaded*100/e.total));
+    };
+    xhr.onload=()=>{
+      let data=null;try{data=JSON.parse(xhr.responseText)}catch(e){}
+      resolve({status:xhr.status,data:data});
+    };
+    xhr.onerror=()=>reject(new Error('network'));
+    xhr.send(file);
+  });
+}
+async function uploadApkToGithub(){
+  const m=document.getElementById('ghUploadMsg');
+  const btn=document.getElementById('ghUploadBtn');
+  const token=ghToken()||document.getElementById('gh_token').value.trim();
+  const fileEl=document.getElementById('gh_apk_file');
+  const file=fileEl.files&&fileEl.files[0];
+  const version=s_latest_version.value.trim();
+  const code=Number(s_latest_version_code.value||0);
+  if(!token){m.textContent='⚠ Pehle GitHub token lagao (upar wala box). Guide mein simple steps hain.';return}
+  if(!version){m.textContent='⚠ Pehle Latest Version likho, misal: 3.8.0';return}
+  if(!code||code<1){m.textContent='⚠ Pehle Version Code likho, misal: 17';return}
+  if(!file){m.textContent='⚠ Pehle nayi APK file choose karo.';return}
+  if(!/\.apk$/i.test(file.name)){m.textContent='⚠ Ye APK file nahi hai. .apk wali file choose karo.';return}
+  btn.disabled=true;btn.textContent='⏳ Upload ho raha hai…';
+  try{
+    m.textContent='⏳ GitHub se rabta ho raha hai…';
+    const tag='v'+version.replace(/^v/i,'');
+    let rel=await ghApi(token,'POST','/repos/'+GH_REPO+'/releases',
+      {tag_name:tag,name:'Flex Web2APK '+version,
+       body:s_update_message.value.trim()||('Flex Web2APK '+version+' update'),
+       draft:false,prerelease:false});
+    if(rel.status===422){ // tag pehle se hai — wohi release le lo
+      rel=await ghApi(token,'GET','/repos/'+GH_REPO+'/releases/tags/'+encodeURIComponent(tag));
+    }
+    if(rel.status>=400||!rel.data||!rel.data.upload_url){
+      m.textContent='❌ '+ghError(rel.status);return;
+    }
+    // Purani same-name APK ho to hatao, warna upload ruk jayega
+    const old=(rel.data.assets||[]).find(a=>a.name==='FLEX-WEB2APK.apk');
+    if(old)await ghApi(token,'DELETE','/repos/'+GH_REPO+'/releases/assets/'+old.id);
+    const uploadUrl=String(rel.data.upload_url).replace(/\{[^}]*\}$/,'');
+    m.textContent='⏳ APK upload ho rahi hai… 0%';
+    const up=await ghUploadAsset(token,uploadUrl,file,pct=>{
+      m.textContent='⏳ APK upload ho rahi hai… '+pct+'%';
+    });
+    if(up.status>=400||!up.data||!up.data.browser_download_url){
+      m.textContent='❌ '+ghError(up.status);return;
+    }
+    s_update_url.value=up.data.browser_download_url;
+    m.textContent='✅ APK upload ho gayi, link khud bhar gaya. Ab Save ho raha hai…';
+    await saveSettings();
+    m.textContent='🎉 Ho gaya! Version '+version+' ka update sab users ko app kholne par mil jayega. Link copy-paste ki zaroorat nahi pari.';
+    toast('🚀 Update bhej diya gaya!');
+  }catch(e){
+    m.textContent='❌ Upload nahi hua. Internet check karke dobara try karo.';
+  }finally{
+    btn.disabled=false;btn.textContent='📤 APK Upload Karo — Update Bhej Do';
+  }
+}
+
 async function saveSettings(){
   const msgEl=document.getElementById('setMsg');
   const btn=document.getElementById('saveSettingsBtn');
@@ -758,7 +877,7 @@ async function saveSettings(){
   const updateUrl=s_update_url.value.trim();
   const updateMessage=s_update_message.value.trim();
   const forceUpdate=document.getElementById('s_force_update').checked;
-  if(isNaN(latestVersionCode)||latestVersionCode<0){msgEl.textContent='⚠ Version Code sahi number likho (misal: 16).';return}
+  if(isNaN(latestVersionCode)||latestVersionCode<0){msgEl.textContent='⚠ Version Code sahi number likho (misal: 17).';return}
   if(latestVersionCode>0&&!updateUrl){msgEl.textContent='⚠ Version Code likha hai to APK Download Link bhi lazmi hai, warna users update nahi kar sakenge.';return}
   if(updateUrl&&!/^https?:\/\//i.test(updateUrl)){msgEl.textContent='⚠ APK Download Link https:// se shuru hona chahiye.';return}
   const methods=collectPaymentMethods();
