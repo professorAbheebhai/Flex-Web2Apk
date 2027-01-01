@@ -810,22 +810,40 @@ async function ghApi(token,method,path,body){
   let data=null;try{data=await r.json()}catch(e){}
   return {status:r.status,data:data};
 }
-function ghUploadAsset(token,uploadUrl,file,onProgress){
+function ghUploadContents(token,path,file,sha,onProgress){
+  // GitHub ka uploads.github.com browser se CORS ki wajah se block hota hai,
+  // is liye APK api.github.com Contents API se repo mein save hoti hai
+  // (ye domain browser upload allow karta hai).
   return new Promise((resolve,reject)=>{
-    const xhr=new XMLHttpRequest();
-    xhr.open('POST',uploadUrl+'?name='+encodeURIComponent('FLEX-WEB2APK.apk'));
-    const h=ghHeaders(token);
-    Object.keys(h).forEach(k=>xhr.setRequestHeader(k,h[k]));
-    xhr.setRequestHeader('Content-Type','application/vnd.android.package-archive');
-    xhr.upload.onprogress=e=>{
-      if(e.lengthComputable)onProgress(Math.round(e.loaded*100/e.total));
+    const reader=new FileReader();
+    reader.onerror=()=>reject(new Error('file-read'));
+    reader.onload=()=>{
+      const bytes=new Uint8Array(reader.result);
+      let bin='';const CH=0x8000;
+      for(let i=0;i<bytes.length;i+=CH){
+        bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));
+      }
+      const body={message:'Flex Web2APK update APK',
+        content:btoa(bin)};
+      if(sha)body.sha=sha;
+      const xhr=new XMLHttpRequest();
+      xhr.open('PUT','https://api.github.com/repos/'+ghRepo()+'/contents/'+path);
+      const h=ghHeaders(token);
+      Object.keys(h).forEach(k=>xhr.setRequestHeader(k,h[k]));
+      xhr.setRequestHeader('Content-Type','application/json');
+      xhr.upload.onprogress=e=>{
+        if(e.lengthComputable)onProgress(Math.round(e.loaded*100/e.total));
+      };
+      xhr.onload=()=>{
+        let data=null;try{data=JSON.parse(xhr.responseText)}catch(e){}
+        resolve({status:xhr.status,data:data});
+      };
+      xhr.onerror=()=>reject(new Error('network'));
+      xhr.ontimeout=()=>reject(new Error('timeout'));
+      xhr.timeout=300000;
+      xhr.send(JSON.stringify(body));
     };
-    xhr.onload=()=>{
-      let data=null;try{data=JSON.parse(xhr.responseText)}catch(e){}
-      resolve({status:xhr.status,data:data});
-    };
-    xhr.onerror=()=>reject(new Error('network'));
-    xhr.send(file);
+    reader.readAsArrayBuffer(file);
   });
 }
 async function uploadApkToGithub(){
@@ -839,42 +857,56 @@ async function uploadApkToGithub(){
   saveGhRepo();
   if(!/^[A-Za-z0-9-]+$/.test(ghOwner())||!/^[A-Za-z0-9._-]+$/.test(ghRepoName())){m.textContent='⚠ GitHub Username aur Repo Name sahi likho (misal: professorAbheebhai / Flex-Web2Apk). Space ya slash na ho.';return}
   if(!token){m.textContent='⚠ Pehle GitHub token lagao (upar wala box). Guide mein simple steps hain.';return}
-  if(!version){m.textContent='⚠ Pehle Latest Version likho, misal: 3.8.0';return}
-  if(!code||code<1){m.textContent='⚠ Pehle Version Code likho, misal: 17';return}
+  if(!version){m.textContent='⚠ Pehle Latest Version likho, misal: 3.9.0';return}
+  if(!code||code<1){m.textContent='⚠ Pehle Version Code likho, misal: 18';return}
   if(!file){m.textContent='⚠ Pehle nayi APK file choose karo.';return}
   if(!/\.apk$/i.test(file.name)){m.textContent='⚠ Ye APK file nahi hai. .apk wali file choose karo.';return}
   btn.disabled=true;btn.textContent='⏳ Upload ho raha hai…';
+  let step='GitHub se rabta';
   try{
+    const path='releases/FLEX-WEB2APK.apk';
     m.textContent='⏳ GitHub se rabta ho raha hai…';
-    const tag='v'+version.replace(/^v/i,'');
-    let rel=await ghApi(token,'POST','/repos/'+ghRepo()+'/releases',
-      {tag_name:tag,name:'Flex Web2APK '+version,
-       body:s_update_message.value.trim()||('Flex Web2APK '+version+' update'),
-       draft:false,prerelease:false});
-    if(rel.status===422){ // tag pehle se hai — wohi release le lo
-      rel=await ghApi(token,'GET','/repos/'+ghRepo()+'/releases/tags/'+encodeURIComponent(tag));
+    // Purani APK repo mein hai to us ka sha chahiye, warna GitHub mana kar deta hai
+    let sha=null;
+    const cur=await ghApi(token,'GET','/repos/'+ghRepo()+'/contents/'+path);
+    if(cur.status===200&&cur.data&&cur.data.sha)sha=cur.data.sha;
+    else if(cur.status!==404&&cur.status>=400){
+      m.textContent='❌ Step: '+step+' — '+ghError(cur.status)+
+        (cur.data&&cur.data.message?' GitHub: '+cur.data.message:'');return;
     }
-    if(rel.status>=400||!rel.data||!rel.data.upload_url){
-      m.textContent='❌ '+ghError(rel.status);return;
+    step='APK upload';
+    m.textContent='⏳ APK upload ho rahi hai… 0% (file bari hai, thora waqt lagega)';
+    let up=null,lastErr=null;
+    for(let attempt=1;attempt<=2;attempt++){
+      try{
+        up=await ghUploadContents(token,path,file,sha,pct=>{
+          m.textContent='⏳ APK upload ho rahi hai… '+pct+'%'+(attempt>1?' (dobara koshish)':'');
+        });
+        break;
+      }catch(e){
+        lastErr=e;
+        if(attempt<2)m.textContent='⏳ Rabta toota, dobara koshish ho rahi hai…';
+      }
     }
-    // Purani same-name APK ho to hatao, warna upload ruk jayega
-    const old=(rel.data.assets||[]).find(a=>a.name==='FLEX-WEB2APK.apk');
-    if(old)await ghApi(token,'DELETE','/repos/'+ghRepo()+'/releases/assets/'+old.id);
-    const uploadUrl=String(rel.data.upload_url).replace(/\{[^}]*\}$/,'');
-    m.textContent='⏳ APK upload ho rahi hai… 0%';
-    const up=await ghUploadAsset(token,uploadUrl,file,pct=>{
-      m.textContent='⏳ APK upload ho rahi hai… '+pct+'%';
-    });
-    if(up.status>=400||!up.data||!up.data.browser_download_url){
-      m.textContent='❌ '+ghError(up.status);return;
+    if(!up){
+      m.textContent='❌ Step: '+step+' — rabta toot gaya ('+(lastErr?lastErr.message:'network')+
+        '). Wi-Fi par dobara try karo. Agar bar bar aye to neeche wala manual link wala tareeqa use karo.';
+      return;
     }
-    s_update_url.value=up.data.browser_download_url;
+    if(up.status>=400||!up.data||!up.data.content||!up.data.content.download_url){
+      m.textContent='❌ Step: '+step+' — '+ghError(up.status)+
+        (up.data&&up.data.message?' GitHub: '+up.data.message:'');return;
+    }
+    // ?v=code taake purani cached file na mile, hamesha nayi APK download ho
+    s_update_url.value=up.data.content.download_url+'?v='+code;
     m.textContent='✅ APK upload ho gayi, link khud bhar gaya. Ab Save ho raha hai…';
+    step='Save';
     await saveSettings();
     m.textContent='🎉 Ho gaya! Version '+version+' ka update sab users ko app kholne par mil jayega. Link copy-paste ki zaroorat nahi pari.';
     toast('🚀 Update bhej diya gaya!');
   }catch(e){
-    m.textContent='❌ Upload nahi hua. Internet check karke dobara try karo.';
+    m.textContent='❌ Step: '+step+' — '+(e&&e.message?e.message:'network error')+
+      '. Dobara try karo, warna neeche manual link wala tareeqa hai.';
   }finally{
     btn.disabled=false;btn.textContent='📤 APK Upload Karo — Update Bhej Do';
   }
