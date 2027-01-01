@@ -279,9 +279,9 @@ box-shadow:0 0 22px rgba(0,220,140,.45),0 10px 30px rgba(0,0,0,.55);overflow-wra
 <p class="itemSub">Jo method OFF karoge wo app mein users ko nahi dikhega. Har method ka number/address, account name aur details yahan se badal sakte ho.</p>
 <div id="payMethodsBox"></div>
 <h3 style="margin-top:20px">🚀 App Update (Users Ko Naya Version)</h3>
-<p class="itemSub"><b>Asaan tareeqa (link paste karne ki zaroorat nahi):</b> neeche Latest Version aur Version Code likho, phir 📤 APK Upload Karo se nayi APK file choose karo — panel khud GitHub par upload karke link bhar dega aur Save bhi kar dega. Sab users ko app kholne par update ka dialog ayega, woh sirf "Update Karo" dabayenge. Version Code har nayi version par pehle se zyada rakho (misal: 3.9.0 ka code 18, agli version ka 19).</p>
-<label>Latest Version (misal: 3.8.0)</label><input id="s_latest_version" autocomplete="off" placeholder="3.9.0">
-<label>Version Code (sirf number, har update par +1)</label><input id="s_latest_version_code" type="number" min="0" inputmode="numeric" placeholder="18">
+<p class="itemSub"><b>Asaan tareeqa (link paste karne ki zaroorat nahi):</b> neeche Latest Version aur Version Code likho, phir 📤 APK Upload Karo se nayi APK file choose karo — panel khud GitHub par upload karke link bhar dega aur Save bhi kar dega. Sab users ko app kholne par update ka dialog ayega, woh sirf "Update Karo" dabayenge. Version Code har nayi version par pehle se zyada rakho (misal: 3.9.1 ka code 19, agli version ka 20).</p>
+<label>Latest Version (misal: 3.8.0)</label><input id="s_latest_version" autocomplete="off" placeholder="3.9.1">
+<label>Version Code (sirf number, har update par +1)</label><input id="s_latest_version_code" type="number" min="0" inputmode="numeric" placeholder="19">
 <div class="noteBox" style="margin-top:14px">
 <b>📤 APK Upload Karo (Link Khud Ban Jayega)</b>
 <p style="margin:8px 0">Pehli dafa apna GitHub token yahan lagao (guide mein simple steps hain). 🔒 Token sirf tumharay is browser mein rehta hai — panel ke code mein nahi, server par nahi, users ko kabhi nahi dikhta. Token sirf Flex-Web2Apk repo ke liye banao.</p>
@@ -899,10 +899,15 @@ async function uploadApkToGithub(){
     }
     // ?v=code taake purani cached file na mile, hamesha nayi APK download ho
     s_update_url.value=up.data.content.download_url+'?v='+code;
-    m.textContent='✅ APK upload ho gayi, link khud bhar gaya. Ab Save ho raha hai…';
-    step='Save';
-    await saveSettings();
-    m.textContent='🎉 Ho gaya! Version '+version+' ka update sab users ko app kholne par mil jayega. Link copy-paste ki zaroorat nahi pari.';
+    m.textContent='✅ APK upload ho gayi, link khud bhar gaya. Ab users ko update bheja ja raha hai…';
+    step='Update publish';
+    const published=await publishUpdateSettings(version,code,s_update_url.value.trim(),
+      s_update_message.value.trim(),document.getElementById('s_force_update').checked);
+    if(!published){
+      m.textContent='⚠ APK GitHub par upload ho gayi, lekin users ko update bhejna save nahi hua. Neeche wala laal/safed message parho, masla theek karke phir Save Karo dabao — tab tak users ko update nahi milega.';
+      return;
+    }
+    m.textContent='🎉 Ho gaya! Version '+version+' ka update publish ho gaya hai (server par check bhi kar liya). Purani version walay users ko app samne lane/kholne par update mil jayega. Link copy-paste ki zaroorat nahi pari.';
     toast('🚀 Update bhej diya gaya!');
   }catch(e){
     m.textContent='❌ Step: '+step+' — '+(e&&e.message?e.message:'network error')+
@@ -912,24 +917,49 @@ async function uploadApkToGithub(){
   }
 }
 
+async function publishUpdateSettings(latestVersion,latestVersionCode,updateUrl,updateMessage,forceUpdate){
+  const msgEl=document.getElementById('setMsg');
+  try{
+    // Sirf update fields merge karo — payment method ki koi validation
+    // update publish ko nahi rok sakti.
+    await db.collection('settings').doc('public').set({
+      latestVersion:latestVersion,latestVersionCode:latestVersionCode,
+      updateUrl:updateUrl,updateMessage:updateMessage,forceUpdate:forceUpdate
+    },{merge:true});
+    // Server se wapas parh kar verify karo. Sirf upload ho jana kaafi
+    // nahi; jab tak ye values server par na hon, app ko update nahi milega.
+    const doc=await db.collection('settings').doc('public').get({source:'server'});
+    const s=doc.exists?doc.data():{};
+    if(Number(s.latestVersionCode)!==Number(latestVersionCode)||String(s.updateUrl||'')!==String(updateUrl)){
+      msgEl.textContent='❌ Update server par verify nahi hua (latest code/link match nahi). Dobara Save Karo dabao.';
+      return false;
+    }
+    msgEl.textContent='✅ Update publish verify ho gaya: Version '+(latestVersion||latestVersionCode)+' (code '+latestVersionCode+').';
+    return true;
+  }catch(e){
+    msgEl.textContent='❌ Update publish nahi hua: '+friendly(e);
+    return false;
+  }
+}
+
 async function saveSettings(){
   const msgEl=document.getElementById('setMsg');
   const btn=document.getElementById('saveSettingsBtn');
   const monthly=Number(s_monthly_price.value),yearly=Number(s_yearly_price.value),
         freeLimit=Number(s_free_build_limit.value);
-  if(!monthly||monthly<1||!yearly||yearly<1){msgEl.textContent='⚠ Monthly aur Yearly price sahi likho (Rs 200 / Rs 800 default hai).';return}
-  if(isNaN(freeLimit)||freeLimit<0){msgEl.textContent='⚠ Free Builds Limit sahi likho.';return}
+  if(!monthly||monthly<1||!yearly||yearly<1){msgEl.textContent='⚠ Monthly aur Yearly price sahi likho (Rs 200 / Rs 800 default hai).';return false}
+  if(isNaN(freeLimit)||freeLimit<0){msgEl.textContent='⚠ Free Builds Limit sahi likho.';return false}
   const latestVersion=s_latest_version.value.trim();
   const latestVersionCode=Number(s_latest_version_code.value||0);
   const updateUrl=s_update_url.value.trim();
   const updateMessage=s_update_message.value.trim();
   const forceUpdate=document.getElementById('s_force_update').checked;
-  if(isNaN(latestVersionCode)||latestVersionCode<0){msgEl.textContent='⚠ Version Code sahi number likho (misal: 17).';return}
-  if(latestVersionCode>0&&!updateUrl){msgEl.textContent='⚠ Version Code likha hai to APK Download Link bhi lazmi hai, warna users update nahi kar sakenge.';return}
-  if(updateUrl&&!/^https?:\/\//i.test(updateUrl)){msgEl.textContent='⚠ APK Download Link https:// se shuru hona chahiye.';return}
+  if(isNaN(latestVersionCode)||latestVersionCode<0){msgEl.textContent='⚠ Version Code sahi number likho (misal: 17).';return false}
+  if(latestVersionCode>0&&!updateUrl){msgEl.textContent='⚠ Version Code likha hai to APK Download Link bhi lazmi hai, warna users update nahi kar sakenge.';return false}
+  if(updateUrl&&!/^https?:\/\//i.test(updateUrl)){msgEl.textContent='⚠ APK Download Link https:// se shuru hona chahiye.';return false}
   const methods=collectPaymentMethods();
   const missing=methods.filter(m=>m.enabled&&!m.accountNumber);
-  if(missing.length){msgEl.textContent='⚠ ON method ka number/address lazmi hai: '+missing.map(m=>m.label).join(', ');return}
+  if(missing.length){msgEl.textContent='⚠ ON method ka number/address lazmi hai: '+missing.map(m=>m.label).join(', ');return false}
   const jazz=methods.find(m=>m.id==='jazzcash');
   const map={};methods.forEach(m=>{map[m.id]=m});
   btn.disabled=true;btn.textContent='⏳ Save ho raha hai…';
@@ -946,8 +976,9 @@ async function saveSettings(){
       +(latestVersionCode>0?' 🚀 Update bhi set hai: Version '+(latestVersion||latestVersionCode)+' — purani version walay users ko app kholne par update dialog ayega.':'')
       +(methods.some(m=>m.enabled)?'':' ⚠ Sab methods OFF hain — app mein koi payment method nahi dikhega.');
     toast('✅ Settings save ho gayi.');
-  }catch(e){msgEl.textContent='❌ '+friendly(e)}
+  }catch(e){msgEl.textContent='❌ '+friendly(e);btn.disabled=false;btn.textContent='💾 Save Karo';return false}
   btn.disabled=false;btn.textContent='💾 Save Karo';
+  return true;
 }
 
 // ---- 🔔 Notifications broadcast (notifications collection) ----
